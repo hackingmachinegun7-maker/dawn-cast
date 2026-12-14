@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dawn Cast — a quiet fishing day</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#0b2239}#game{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:pointer}
+#status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}</style></head>
+<body><canvas id="game" aria-label="Dawn Cast fishing game: hold and release to cast, click when a fish bites, hold to reel while watching line tension"></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+<script>
+'use strict';
+// Dawn Cast — original fishing game. One day on a small lake: cast, wait for the bite,
+// reel against line tension, log every catch, spend coins on better gear before dusk.
+const cv=document.getElementById('game'),ctx=cv.getContext('2d'),statusEl=document.getElementById('status');
+let W=0,H=0,DPR=1;
+function resize(){DPR=Math.min(2,devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0)}
+addEventListener('resize',resize);resize();
+const q=new URLSearchParams(location.search);let seed=(+q.get('seed')||7)>>>0;
+const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+const FISH=[
+ {name:'Pebble Minnow',col:'#9fd8e8',belly:'#e8f7fb',min:.08,max:.3,val:2,rar:0,str:.25},
+ {name:'Sun Perch',col:'#f2b04e',belly:'#ffe3ae',min:.2,max:.8,val:6,rar:0,str:.4},
+ {name:'Reed Pike',col:'#5da86b',belly:'#d9efc8',min:.6,max:2.2,val:14,rar:1,str:.65},
+ {name:'Moon Carp',col:'#c9b8e8',belly:'#f1eafd',min:1,max:4,val:28,rar:1,str:.8},
+ {name:'Ember Trout',col:'#e86a4e',belly:'#ffd9c4',min:.8,max:3,val:45,rar:2,str:1},
+ {name:'Old Lantern Eel',col:'#3e6b8a',belly:'#bfe3d9',min:2,max:7,val:90,rar:3,str:1.3}];
+const RAR=['Common','Uncommon','Rare','Legendary'];
+const state={screen:'title',phase:'idle',t:0,day:0,dayLen:240,coins:0,caught:0,log:[],best:0,
+ power:0,pdir:1,bob:{x:0,y:0},biteAt:0,fish:null,tension:0,prog:0,msg:'',msgT:0,
+ upgrades:{rod:0,bait:0,line:0},shop:false,shake:0,ripples:[],bubbles:[],birds:[]};
+for(let i=0;i<26;i++)state.bubbles.push({x:rnd(),y:rnd(),r:1+rnd()*3,s:.01+rnd()*.03});
+for(let i=0;i<5;i++)state.birds.push({x:rnd(),y:.06+rnd()*.14,s:.008+rnd()*.012,ph:rnd()*6});
+const SHOP=[{k:'rod',name:'Sturdy Rod',desc:'Reel faster',cost:[40,90,180]},
+ {k:'bait',name:'Golden Bait',desc:'Rarer fish bite',cost:[35,80,160]},
+ {k:'line',name:'Silk Line',desc:'Tension rises slower',cost:[30,70,140]}];
+function say(m){state.msg=m;state.msgT=3.2;statusEl.textContent=m}
+function startDay(){Object.assign(state,{screen:'play',phase:'idle',day:0,coins:0,caught:0,log:[],best:0,shop:false,upgrades:{rod:0,bait:0,line:0}});say('Hold SPACE or mouse to charge your cast, release to throw!')}
+function pickFish(depth){let w=FISH.map((f,i)=>Math.max(.2,(4-i)+state.upgrades.bait*(i-1.5)+depth*(i-2)));let s=w.reduce((a,b)=>a+b,0),r=rnd()*s;
+ for(let i=0;i<FISH.length;i++){r-=w[i];if(r<=0)return FISH[i]}return FISH[0]}
+function cast(){const p=state.power;state.phase='wait';state.bob.x=.34+p*.58;state.bob.y=.60+p*.30;
+ state.biteAt=state.t+1.2+rnd()*3.2;state.ripples.push({x:state.bob.x,y:state.bob.y,r:4,a:.8});say('Waiting for a bite…')}
+function hook(){const depth=(state.bob.y-.60)/.30;const f=pickFish(depth);
+ const kg=+(f.min+rnd()*(f.max-f.min)).toFixed(2);
+ state.fish={...f,kg,val:Math.round(f.val*(0.7+kg/f.max))};state.phase='reel';state.prog=.18;state.tension=.25;state.shake=6;
+ say('Hooked a '+f.name+'! Hold to reel — ease off in the red!')}
+function land(){const f=state.fish;state.caught++;state.coins+=f.val;state.best=Math.max(state.best,f.kg);
+ state.log.unshift(f);state.log=state.log.slice(0,7);state.phase='idle';state.fish=null;
+ say('Caught '+f.name+' · '+f.kg+' kg · +'+f.val+' coins!  (B = shop)')}
+function lose(why){state.phase='idle';state.fish=null;say(why)}
+let held=false;
+function press(){if(state.screen==='title'||state.screen==='end'){startDay();return}
+ if(state.shop)return;
+ if(state.phase==='idle'){state.phase='charge';state.power=0;state.pdir=1}
+ else if(state.phase==='wait'){if(state.t>=state.biteAt&&state.t<=state.biteAt+.85)hook();else lose('Too soon — you scared it off. Cast again!')}
+ else if(state.phase==='reel')held=true}
+function release(){held=false;if(state.phase==='charge')cast()}
+addEventListener('keydown',e=>{if(e.repeat)return;
+ if(e.code==='Space'){e.preventDefault();press()}
+ if(e.code==='KeyB'&&state.screen==='play')state.shop=!state.shop;
+ if(state.shop&&['Digit1','Digit2','Digit3'].includes(e.code))buy(+e.code.slice(-1)-1)});
+addEventListener('keyup',e=>{if(e.code==='Space')release()});
+cv.addEventListener('pointerdown',e=>{if(state.shop){shopClick(e.clientX,e.clientY);return}press()});
+addEventListener('pointerup',release);
+function buy(i){const s=SHOP[i],lvl=state.upgrades[s.k];if(lvl>=3)return;const c=s.cost[lvl];
+ if(state.coins>=c){state.coins-=c;state.upgrades[s.k]++;say(s.name+' upgraded to Lv '+(lvl+1)+'!')}else say('Not enough coins for '+s.name)}
+function shopClick(x,y){const bw=Math.min(560,W*.9),bx=(W-bw)/2,by=H*.22;
+ SHOP.forEach((s,i)=>{const ry=by+70+i*76;if(x>bx+16&&x<bx+bw-16&&y>ry&&y<ry+62)buy(i)});
+ if(y>by+70+3*76&&y<by+70+3*76+48)state.shop=false}
+function step(dt){state.t+=dt;if(state.msgT>0)state.msgT-=dt;state.shake=Math.max(0,state.shake-dt*14);
+ state.birds.forEach(b=>{b.x+=b.s*dt;if(b.x>1.1)b.x=-.1});
+ state.bubbles.forEach(b=>{b.y-=b.s*dt;if(b.y<.55){b.y=.98;b.x=rnd()}});
+ state.ripples=state.ripples.filter(r=>(r.r+=dt*36,r.a-=dt*.7,r.a>0));
+ if(state.screen!=='play'||state.shop)return;
+ state.day+=dt;if(state.day>=state.dayLen){state.screen='end';state.phase='idle';return}
+ if(state.phase==='charge'){state.power+=state.pdir*dt*1.15;if(state.power>=1){state.power=1;state.pdir=-1}if(state.power<=0){state.power=0;state.pdir=1}}
+ if(state.phase==='wait'&&state.t>state.biteAt+.85)lose('It got away… cast again!');
+ if(state.phase==='reel'){const f=state.fish,surge=.55+.45*Math.sin(state.t*2.6)+.3*Math.sin(state.t*7.1);
+  if(held){state.prog+=dt*(.16+state.upgrades.rod*.05)/(0.7+f.str*.45);
+   state.tension+=dt*surge*f.str*(.55-state.upgrades.line*.1)}
+  else{state.prog-=dt*.045*f.str;state.tension-=dt*.55}
+  state.tension=Math.max(0,state.tension);
+  if(state.tension>=1)lose('Snap! The line broke. The '+f.name+' escaped.');
+  else if(state.prog>=1)land();else if(state.prog<=0)lose('It slipped the hook…')}}
+function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r)}
+function fishShape(x,y,s,f,flip,wig){ctx.save();ctx.translate(x,y);ctx.scale(flip?-s:s,s);ctx.rotate(wig);
+ ctx.fillStyle=f.col;ctx.beginPath();ctx.moveTo(-26,0);ctx.quadraticCurveTo(-8,-13,12,-9);ctx.quadraticCurveTo(28,-4,30,0);
+ ctx.quadraticCurveTo(28,5,12,10);ctx.quadraticCurveTo(-8,14,-26,0);ctx.fill();
+ ctx.beginPath();ctx.moveTo(-24,0);ctx.lineTo(-40,-13);ctx.lineTo(-38,0);ctx.lineTo(-40,13);ctx.closePath();ctx.fill();
+ ctx.fillStyle=f.belly;ctx.beginPath();ctx.ellipse(6,5,17,5.5,0,0,7);ctx.fill();
+ ctx.strokeStyle='rgba(255,255,255,.4)';for(let i=0;i<3;i++){ctx.beginPath();ctx.arc(-6+i*9,-2,4.4,-1.2,1.2);ctx.stroke()}
+ ctx.fillStyle='#10222e';ctx.beginPath();ctx.arc(20,-3,2.6,0,7);ctx.fill();
+ ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(21,-4,1,0,7);ctx.fill();ctx.restore()}
+function draw(){const t=state.t,dayP=state.screen==='title'?.12:state.day/state.dayLen;
+ const dusk=Math.max(0,(dayP-.72)/.28);
+ const sky=ctx.createLinearGradient(0,0,0,H*.56);
+ sky.addColorStop(0,dusk>.5?'#3a3a6e':'#7ec8e8');sky.addColorStop(.7,dusk>.5?'#e88a5e':'#cdeef7');sky.addColorStop(1,'#ffe9c4');
+ ctx.fillStyle=sky;ctx.fillRect(0,0,W,H*.56);
+ const sunX=W*(.16+dayP*.68),sunY=H*(.44-Math.sin(Math.min(1,dayP)*Math.PI)*.3);
+ ctx.fillStyle='rgba(255,214,120,.35)';ctx.beginPath();ctx.arc(sunX,sunY,64,0,7);ctx.fill();
+ ctx.fillStyle='#ffd678';ctx.beginPath();ctx.arc(sunX,sunY,34,0,7);ctx.fill();
+ ctx.fillStyle='rgba(255,255,255,.85)';
+ [[.18,.12,1],[.55,.08,.7],[.82,.16,.9]].forEach(([cx,cy,s],i)=>{const x=((cx+t*.004*(i+1))%1.2-.1)*W;
+  ctx.beginPath();ctx.ellipse(x,cy*H,52*s,15*s,0,0,7);ctx.ellipse(x+34*s,cy*H+4,38*s,12*s,0,0,7);ctx.fill()});
+ ctx.strokeStyle='rgba(30,50,70,.7)';ctx.lineWidth=2;
+ state.birds.forEach(b=>{const x=b.x*W,y=b.y*H+Math.sin(t*3+b.ph)*4,f=Math.sin(t*9+b.ph)*5;
+  ctx.beginPath();ctx.moveTo(x-9,y+f);ctx.quadraticCurveTo(x,y-4,x+9,y+f);ctx.stroke()});
+ ctx.fillStyle='#5b8f6e';ctx.beginPath();ctx.moveTo(0,H*.56);
+ for(let x=0;x<=W;x+=40)ctx.lineTo(x,H*.56-26-Math.sin(x*.008+2)*22-Math.sin(x*.02)*8);
+ ctx.lineTo(W,H*.56);ctx.fill();
+ ctx.fillStyle='#3d6b4c';
+ for(let i=0;i<14;i++){const x=(i/13)*W+((i*37)%23),h=34+((i*53)%30);
+  ctx.beginPath();ctx.moveTo(x,H*.56);ctx.lineTo(x+11,H*.56-h);ctx.lineTo(x+22,H*.56);ctx.fill()}
+ const wat=ctx.createLinearGradient(0,H*.56,0,H);
+ wat.addColorStop(0,'#3fa7c4');wat.addColorStop(.35,'#22799c');wat.addColorStop(1,'#0d3d5c');
+ ctx.fillStyle=wat;ctx.fillRect(0,H*.56,W,H*.44);
+ ctx.fillStyle='rgba(255,214,120,.28)';ctx.fillRect(sunX-26,H*.56,52,H*.4);
+ ctx.strokeStyle='rgba(255,255,255,.35)';ctx.lineWidth=2;
+ for(let i=0;i<9;i++){const y=H*(.60+i*.045);
+  ctx.beginPath();for(let x=0;x<=W;x+=26)ctx.lineTo(x,y+Math.sin(x*.02+t*2+i)*2.4);
+  ctx.globalAlpha=.16+.1*Math.sin(t+i);ctx.stroke()}
+ ctx.globalAlpha=1;
+ for(let i=0;i<6;i++){const fx=((i*.17+t*.012*(i%2?1:-1))%1.1)*W,fy=H*(.72+((i*29)%20)/100);
+  ctx.globalAlpha=.16;fishShape(fx,fy,.8,FISH[i%FISH.length],i%2===0,Math.sin(t*3+i)*.08);ctx.globalAlpha=1}
+ ctx.fillStyle='rgba(255,255,255,.5)';
+ state.bubbles.forEach(b=>{ctx.beginPath();ctx.arc(b.x*W,b.y*H,b.r,0,7);ctx.fill()});
+ state.ripples.forEach(r=>{ctx.strokeStyle='rgba(255,255,255,'+r.a+')';ctx.lineWidth=2;
+  ctx.beginPath();ctx.ellipse(r.x*W,r.y*H,r.r,r.r*.32,0,0,7);ctx.stroke()});
+ const dockY=H*.585;ctx.fillStyle='#7a5230';ctx.fillRect(0,dockY,W*.30,12);
+ ctx.fillStyle='#5e3d22';for(let i=0;i<6;i++)ctx.fillRect(14+i*W*.05,dockY,7,H*.09);
+ ctx.fillStyle='#8a6238';for(let i=0;i<7;i++)ctx.fillRect(i*W*.045,dockY-3,W*.04,5);
+ const fx=W*.215,fy=dockY,shx=(rnd()-.5)*state.shake;
+ ctx.save();ctx.translate(fx+shx,fy);
+ ctx.fillStyle='#33506e';ctx.fillRect(-7,-52,15,34);
+ ctx.fillStyle='#e86a4e';rr(-13,-92,27,44,9);ctx.fill();
+ ctx.fillStyle='#f2c49b';ctx.beginPath();ctx.arc(1,-103,13,0,7);ctx.fill();
+ ctx.fillStyle='#f2b04e';ctx.beginPath();ctx.ellipse(1,-112,21,6,0,0,7);ctx.fill();
+ ctx.fillRect(-11,-126,24,15);
+ ctx.strokeStyle='#e86a4e';ctx.lineWidth=9;ctx.lineCap='round';
+ ctx.beginPath();ctx.moveTo(8,-82);ctx.lineTo(34,-66);ctx.stroke();
+ ctx.restore();
+ const tipX=fx+W*.105,tipY=fy-H*.20-(state.phase==='charge'?state.power*22:0);
+ ctx.strokeStyle='#4a3220';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(fx+30,fy-64);
+ ctx.quadraticCurveTo(fx+W*.07,fy-H*.16,tipX,tipY);ctx.stroke();
+ const bx=state.bob.x*W,by=state.bob.y*H+Math.sin(t*2.4)*3;
+ if(['wait','reel','charge'].includes(state.phase)){ctx.strokeStyle='rgba(255,255,255,.85)';ctx.lineWidth=1.6;ctx.beginPath();
+  ctx.moveTo(tipX,tipY);
+  if(state.phase==='charge'){const px=tipX+state.power*W*.3,py=tipY-30-state.power*40;ctx.quadraticCurveTo(tipX+40,tipY-46,px,py)}
+  else ctx.quadraticCurveTo((tipX+bx)/2,Math.min(tipY,by)-26,bx,by);
+  ctx.stroke()}
+ if(state.phase==='wait'){const bite=state.t>=state.biteAt;
+  ctx.fillStyle='#e33';ctx.beginPath();ctx.arc(bx,by+(bite?5:0),7,0,7);ctx.fill();
+  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(bx,by+(bite?5:0),7,Math.PI,0);ctx.fill();
+  if(bite){ctx.fillStyle='#fff';ctx.font='bold 44px system-ui';ctx.textAlign='center';
+   ctx.fillText('!',bx,by-26+Math.sin(t*16)*4)}}
+ if(state.phase==='reel'&&state.fish){const px=bx-(state.prog-.18)*W*.22,py=by+34-state.prog*26;
+  fishShape(px,py,.9+state.fish.kg*.12,state.fish,true,Math.sin(t*11)*.22);
+  ctx.strokeStyle='rgba(255,255,255,.9)';ctx.beginPath();ctx.moveTo(bx,by);ctx.lineTo(px+24,py);ctx.stroke();
+  for(let i=0;i<8;i++){ctx.fillStyle='rgba(255,255,255,.8)';ctx.beginPath();
+   ctx.arc(px+(rnd()-.5)*70,py-14-rnd()*22,2+rnd()*2.4,0,7);ctx.fill()}}
+ hud();overlays()}
+function panel(x,y,w,h){ctx.fillStyle='rgba(8,30,48,.72)';rr(x,y,w,h,14);ctx.fill();
+ ctx.strokeStyle='rgba(255,255,255,.25)';ctx.lineWidth=1.5;ctx.stroke()}
+function text(s,x,y,size,col,align,bold){ctx.fillStyle=col||'#fff';ctx.font=(bold?'bold ':'')+size+'px system-ui';
+ ctx.textAlign=align||'left';ctx.fillText(s,x,y)}
+function hud(){if(state.screen==='title')return;
+ panel(16,14,300,86);
+ text('☀ Day '+(Math.floor(state.day/60)+1)+'  '+String(Math.floor(state.day%60)).padStart(2,'0')+' / 4:00',32,44,20,'#ffe9c4','left',1);
+ ctx.fillStyle='rgba(255,255,255,.2)';rr(32,56,268,10,5);ctx.fill();
+ ctx.fillStyle='#ffd678';rr(32,56,268*Math.min(1,state.day/state.dayLen),10,5);ctx.fill();
+ text('🪙 '+state.coins+' coins    🎣 '+state.caught+' caught',32,90,19,'#fff','left',1);
+ if(state.log.length){const lw=292,lh=44+state.log.length*30;panel(W-lw-16,14,lw,lh);
+  text('📖 Catch Log',W-lw+2,42,19,'#ffe9c4','left',1);
+  state.log.forEach((f,i)=>{const y=72+i*30;fishShape(W-lw+30,y-6,.52,f,false,0);
+   text(f.name,W-lw+56,y,15);text(f.kg+'kg · '+f.val+'🪙',W-30,y,15,'#ffd678','right')})}
+ if(state.phase==='charge'){const bw=Math.min(420,W*.6),bx=(W-bw)/2,by=H-92;
+  panel(bx-14,by-38,bw+28,74);text('CAST POWER',W/2,by-14,16,'#ffe9c4','center',1);
+  const g=ctx.createLinearGradient(bx,0,bx+bw,0);g.addColorStop(0,'#5da86b');g.addColorStop(.7,'#f2b04e');g.addColorStop(1,'#e33');
+  ctx.fillStyle='rgba(255,255,255,.18)';rr(bx,by,bw,20,10);ctx.fill();
+  ctx.fillStyle=g;rr(bx,by,bw*state.power,20,10);ctx.fill()}
+ if(state.phase==='reel'&&state.fish){const bw=Math.min(460,W*.66),bx=(W-bw)/2,by=H-118;
+  panel(bx-14,by-42,bw+28,104);
+  text(state.fish.name+' · '+state.fish.kg+' kg · '+RAR[state.fish.rar],W/2,by-16,19,'#ffe9c4','center',1);
+  text('REEL',bx,by+16,14,'#bfe3d9','left',1);
+  ctx.fillStyle='rgba(255,255,255,.18)';rr(bx+52,by+2,bw-52,16,8);ctx.fill();
+  ctx.fillStyle='#5da86b';rr(bx+52,by+2,(bw-52)*state.prog,16,8);ctx.fill();
+  text('TENSION',bx,by+46,14,'#ffb3a0','left',1);
+  ctx.fillStyle='rgba(255,255,255,.18)';rr(bx+86,by+32,bw-86,16,8);ctx.fill();
+  ctx.fillStyle=state.tension>.72?'#e33':state.tension>.45?'#f2b04e':'#3fa7c4';
+  rr(bx+86,by+32,(bw-86)*state.tension,16,8);ctx.fill()}
+ if(state.msgT>0&&state.screen==='play'){ctx.globalAlpha=Math.min(1,state.msgT);
+  panel(W/2-Math.min(430,W*.46),state.phase==='reel'?H-212:H-168,Math.min(860,W*.92),40);
+  text(state.msg,W/2,state.phase==='reel'?H-186:H-142,19,'#fff','center',1);ctx.globalAlpha=1}}
+function overlays(){const t=state.t;
+ if(state.screen==='title'){ctx.fillStyle='rgba(6,24,40,.42)';ctx.fillRect(0,0,W,H);
+  text('DAWN CAST',W/2,H*.30,Math.min(92,W*.11),'#fff','center',1);
+  text('one quiet lake · one long day · how much can you land?',W/2,H*.30+44,21,'#ffe9c4','center');
+  const bw=Math.min(640,W*.92);panel((W-bw)/2,H*.44,bw,168);
+  ['🎣  Hold SPACE / mouse — charge the cast, release to throw',
+   '❗  Click the instant the bobber dips and the ! appears',
+   '🌀  Hold to reel, let go when tension runs red',
+   '🛒  Press B for the shop — better rod, bait and line',
+   '🌇  The day ends at dusk. Beat your best catch!'].forEach((s,i)=>
+   text(s,W/2,H*.44+38+i*30,19,'#eaf6fb','center'));
+  if(Math.sin(t*3.4)>-0.2)text('Click or press SPACE to start fishing',W/2,H*.44+222,24,'#ffd678','center',1)}
+ if(state.shop&&state.screen==='play'){ctx.fillStyle='rgba(6,24,40,.55)';ctx.fillRect(0,0,W,H);
+  const bw=Math.min(560,W*.9),bx=(W-bw)/2,by=H*.22;panel(bx,by,bw,70+3*76+62);
+  text('🛒 Tackle Shop',W/2,by+42,30,'#ffe9c4','center',1);
+  text('🪙 '+state.coins+' coins',W/2,by+66,18,'#ffd678','center',1);
+  SHOP.forEach((s,i)=>{const ry=by+70+i*76,lvl=state.upgrades[s.k];
+   ctx.fillStyle='rgba(255,255,255,.10)';rr(bx+16,ry,bw-32,62,12);ctx.fill();
+   text((i+1)+'. '+s.name+'  '+'●'.repeat(lvl)+'○'.repeat(3-lvl),bx+34,ry+27,20,'#fff','left',1);
+   text(s.desc,bx+34,ry+50,16,'#bfe3d9');
+   text(lvl>=3?'MAX':s.cost[lvl]+' 🪙',bx+bw-34,ry+38,20,lvl<3&&state.coins>=s.cost[lvl]?'#ffd678':'#8aa','right',1)});
+  text('B or click here to close',W/2,by+70+3*76+34,17,'#eaf6fb','center')}
+ if(state.screen==='end'){ctx.fillStyle='rgba(6,24,40,.5)';ctx.fillRect(0,0,W,H);
+  text('🌇 Dusk — day over',W/2,H*.24,54,'#fff','center',1);
+  const bw=Math.min(560,W*.92);panel((W-bw)/2,H*.32,bw,120+state.log.length*32);
+  text('The day was worth  🪙 '+state.coins+' coins',W/2,H*.32+48,26,'#ffd678','center',1);
+  text(state.caught+' fish landed · heaviest '+state.best+' kg',W/2,H*.32+82,20,'#eaf6fb','center');
+  state.log.forEach((f,i)=>{const y=H*.32+122+i*32;fishShape(W/2-150,y-6,.55,f,false,0);
+   text(f.name+' — '+f.kg+' kg',W/2-118,y,18);text('+'+f.val+' 🪙',W/2+170,y,18,'#ffd678','right')});
+  if(Math.sin(t*3.4)>-0.2)text('Click or press SPACE for a new day',W/2,H*.32+150+state.log.length*32,22,'#ffd678','center',1)}}
+function autopilot(){if(state.screen==='title'){startDay();return}
+ if(state.phase==='idle')press();
+ else if(state.phase==='charge'&&state.power>.72)release();
+ else if(state.phase==='wait'&&state.t>=state.biteAt+.1)press();
+ else if(state.phase==='reel')held=state.tension<.62}
+const shot=q.get('shot');
+if(shot){startDay();
+ if(shot==='start'){state.screen='title';for(let i=0;i<180;i++)step(1/60)}
+ else if(shot==='shop'){for(let i=0;i<150*60;i++){autopilot();step(1/60);if(state.coins>=70)break}
+  state.phase='idle';state.shop=true}
+ else{const secs=shot==='end'?state.dayLen+2:95;
+  for(let i=0;i<secs*60;i++){autopilot();step(1/60);
+   if(shot==='play'&&state.phase==='reel'&&state.prog>.45&&state.caught>=2)break}}}
+let last=performance.now();
+function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;if(!shot)step(dt);draw();requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+</script></body></html>
