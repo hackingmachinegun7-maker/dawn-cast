@@ -1,6 +1,8 @@
 # dawn-cast
 
 [![make.fun · best-fishing-game-20261213-1200](https://make.fun/badge/best-fishing-game-20261213-1200.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200?utm_source=github&utm_medium=readme&utm_campaign=best-fishing-game-20261213-1200)
+[![rank](https://make.fun/badge/best-fishing-game-20261213-1200/hackingmachinegun7-maker/dawn-cast/rank.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-fishing-game-20261213-1200)
+[![reward](https://make.fun/badge/best-fishing-game-20261213-1200/hackingmachinegun7-maker/dawn-cast/reward.svg)](https://make.fun/bounty/best-fishing-game-20261213-1200?utm_source=github&utm_medium=readme&utm_campaign=best-fishing-game-20261213-1200)
 
 Dawn Cast is an original one-day fishing game: charge your cast, strike when the bobber dips, reel against line tension, log every catch, and spend coins in the tackle shop before dusk. Six species from Pebble Minnow to the Legendary Old Lantern Eel, deeper casts find rarer fish, and the day ends with a tally of what it was worth.
 
